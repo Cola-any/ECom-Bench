@@ -17,7 +17,8 @@ class AgentLangChain(LLM):
             input = {
                 "messages": self.messages
             },
-            debug=self.verbose
+            debug=self.verbose,
+            config={"recursion_limit": 100} # 设置轮次上限，默认是25
         )
         self.detail_messages.append(responses["messages"])
         self.messages.append({"role": "assistant", "content": responses["messages"][-1].content})

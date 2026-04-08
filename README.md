@@ -1,259 +1,119 @@
-# Ecom-Bench: E-commerce Customer Service Dialogue Evaluation Benchmark Framework
-[![arXiv](https://img.shields.io/badge/Arxiv-2507.05639-b31b1b.svg?logo=arXiv)](https://arxiv.org/pdf/2507.05639)
-[![Code License](https://img.shields.io/badge/Code%20License-Apache_2.0-blue.svg)](https://github.com/tatsu-lab/stanford_alpaca/blob/main/LICENSE)
+## ECom-Bench适配说明
 
-<h4 align="center">
-    <p>
-        <a href="https://github.com/XiaoduoAILab/ECom-Bench/blob//main/README_CN.md">中文</a> | <b>English</b>
-    <p>
-</h4>
+本文介绍本项目对ECom-Bench进行了哪些调整和设计。
+参考特征：用户模拟，角色驱动，多轮对话，多模态理解，工具调用
 
-## Project Background
-Developed based on the tau-bench project with special thanks to Sierra Inc. for their open-source contribution  
-tau-bench uses MIT license: [View details](https://github.com/sierra-research/tau-bench/blob/main/LICENSE)
+## 1. 项目架构
 
-## Important Notice
-⚠️ This simulation environment contains simulated user data for non-production testing only  
-🛡️ Strictly prohibited for training with real user data, fully compliant with China's Personal Information Protection Law (PIPL)
+**API使用**：项目有三处需要用到API：用户模拟User LLM，智能助手Agent，视觉MCP tool
 
-## Framework Positioning
-Ecom-Bench is a comprehensive evaluation benchmark framework designed for e-commerce customer service dialogue systems, providing standardized validation solutions through real-world scenario simulations before industrial deployment of natural language processing systems.
+**项目基本逻辑**：先由User LLM和Agent按预设的多轮对话意图进行交互，记录过程中双方的交互内容/轨迹（Agent生成的代码也其中）。多轮交互结束之后，根据记录的交互内容/轨迹计算Agent的得分，比如提取代码，运行并判别通过率。
 
-### Core Advantages
-![images/table1.png](https://github.com/XiaoduoAILab/ECom-Bench/blob/main/images/table1.png)
+**项目目录结构**：
+```text
+.
+├── agent                           # 智能助手Agent的主要目录      
+│   ├── agents_list                 # 三类Agent的实现
+│   ├── servers                     # MCP工具定义与服务
+│   └── __init__.py           
+├── api_test                        # 简单的API测试脚本，用来测API可达，服务正常
+│   ├── deepseek_test.py
+│   ├── glm_api_test.py
+│   └── glm_test.py
+├── envs                            # 多轮对话的benchmar主要目录
+│   ├── story
+│   │   ├── data                    # 原ECom-Bench的数据库目录
+│   │   ├── image                   # 电路图存放路径
+│   │   ├── scripts_for_execution   # Agent生成的代码解析为py文件后的存放路径
+│   │   ├── session                 # 记录的多轮交互轨迹
+│   │   ├── env.py                  # 最关键的文件：多轮交互的主要逻辑实现
+│   │   ├── extract_scripts.py      # 从交互轨迹提取py代码
+│   │   ├── tasks.py                # benchmark case的存放位置，多轮交互预设意图
+│   │   ├── wiki.md                 # User LLM的profile
+│   │   └── wiki.py
+│   ├── base.py
+│   └── __init__.py
+├── results                         # 轨迹保存和得分记录
+│   └── user-*--1_0403085827.json
+├── user                            # User LLM的实现目录
+│   ├── __init__.py
+│   ├── memory.py
+│   └── user.py                     # 三类User LLM实现
+├── wikis
+│   ├── agent_wiki.md               # Agent的profile
+│   └── __init__.py
+├── LICENSE
+├── main.py                         # 启动文件
+├── push2git.sh                     # 一键代码推送
+├── README_CN.md
+├── README.md
+├── requirements.txt
+├── results2metrics.py
+├── run.py                          # 参数配置文件
+├── run.sh                          # 启动脚本
+└── utils.py                        # 一些关键数据结构的定义
+```
 
-🎯 **Realistic Scenario Recreation**  
-- Supports reproduction of customer service scenarios from mainstream platforms like JD.com
-- User profile-driven based on real user behavior characteristics
-- Complex multi-turn dialogue interaction verification
-
-🤖 **Flexible Architecture Design**  
-- User strategies: Rule-based/Based, Chain-of-Thought (CoT), Human-in-the-loop
-- Agent strategies: LLM-driven/Dual-mode (human + AI)
-- Model-agnostic: Compatible with mainstream large models like Qwen, DeepSeek-V3
-
-📊 **Multi-dimensional Evaluation System**  
-| Dimension          | Core Metrics                 |
-|--------------------|------------------------------|
-| Action Accuracy    | Operation command execution accuracy |
-| Search Efficiency  | Information retrieval precision     |
-| Output Quality     | Response content relevance         |
-| Response Timeliness| System real-time responsiveness    |
-
-🛠️ **Engineering Support**
-- Native support for MCP (Model Context Protocol) tool calling protocol
-- Asynchronous high-concurrency dialogue processing engine
-- Smart result caching for accelerated evaluation
-
-## Installation Requirements
-
+## 2.一键运行
+- 环境安装：
 ```bash
-pip install -r requirements.txt
+# 必须是python3.12，有个依赖要求python版本大于等于3.12
+conda create -y -n edabench python=3.12
 ```
-
-### Main Dependencies
-- `langchain-community>=0.3.23`
-- `langchain-openai>=0.3.7`
-- `langgraph>=0.3.2`
-- `openai>=1.71.0`
-- `rich` (for beautiful command-line output)
-- `pydantic` (for data validation)
-
-## Quick Start
-
-### Basic Usage
-
+- 一键运行：
 ```bash
-# Run single trial
-python run.py --env story --user-model qwen --agent-model qwen
-
-# Run multiple trials
-python run.py --num-trials 5 --env story
-
-# Specify task range
-python run.py --start-index 0 --end-index 10
-
-# Run specific tasks
-python run.py --task-ids 1 2 3
+conda activate edabench
+bash run.sh
+# 可以在终端看到双方的对话内容，Tools的调用内容
 ```
 
-### Advanced Configuration
+## 3.适配说明
+### 3.1 MCP工具
+MCP server从之前的电商tools调整成四个mcp tools（包括多模态）
+具体见文件：`./agent/servers/offline/server.py`
+### 3.2 用户模拟
+调整电商顾客角色为电子电路设计工程师
+具体见文件：`./envs/story/wiki.md`
+### 3.3 电路 Agent
+调整电商客服Agent为电路智能助手Agent。
+具体见文件：`./wikis/agent_wiki.md`
+### 3.4 多轮对话任务样例
+构建一个多模态的多轮对话的任务样例，其中包括了Persona Driven的性格/行为特征，多轮对话的意图构建，以及一些验证信息的构建。
+具体见文件：`./envs/story/tasks.py`
+### 3.5 交互轨迹记录
+将双方的交互内容（只有模型的回复，命名为session），以及模型详细的工具调用信息（包括思考和详细的工具调用信息，命名为detailed session），保存至`./envs/story/session`目录。可以到该目录下查看例子
+具体见文件：`./envs/story/env.py` 
+### 3.6 代码提取与分数计算
+提取交互轨迹中Agent生成的代码，保存为py文件到`./envs/story/scripts_for_execution`
+通过task中定义的正确交互过程应该出现的关键词，评测Agent交互的中间轮次的回答正确性
+具体见文件：`./envs/story/env.py`    120行左右
+### 3.7 Agent评测维度
+从代码生成场景出发，借鉴EcomBench的三点评测维度（数据库状态，工具调用集合，关键词），把评测设计为下面几个维度，具体见`./envs/story/env.py`：
+detail_reward = {
+        'check': 0,                     # 代码的check测试是否通过（同EDA-Eval-Benchmark）
+        'schmatic': schmatic,           # 导出电路png图像验证是否通过（同EDA-Multimodal）
+        'keywords': keyword_test,       # 关键标记诊断是否通过（为诊断多轮对话设计，见4.1）
+        'time': reward_time,
+    }
 
-```bash
-# Custom user and agent strategies
-python run.py --user-strategy cot --agent-strategy llm
+## 4.TODO
+### 4.1 分数计算
+交互轨迹保存之后，需要从对话轨迹中计算Agent表现分数。这部分待规划和设计，比如包括：
+  - 1、**生成代码的正确性**。从对话轨迹提取Agent最终生成的代码，进行实测运行测试（如HumanEval的assert类型的check判别，或者电路图导出为图像用视觉大模型判别）。
+  - 2、**多轮交互过程的正确性**。前一点的评测只关注Agent最终生成的代码，但没有对多轮对话过程中Agent的一些回答进行评测。需要设计与多轮对话过程相关联的评测。这部分目前实现的是，通过判断交互内容中是否出现了一些预定义的关键词来判断。
+    - 比如，多轮交互有个问题是让Agent识别元器件的命名，正确答案是M0,M1,M2,M3。依次判断交互轨迹中是否有这些关键词，有则识别正确，无则识别错误。
+    - 比如，多轮交互让User LLM提问图中有几个元器件，并且提示User LLM如果Agent回复4个（正确答案），则在下轮对话中嵌入一个关键标记number_count_correct。让User LLM来解析Agent的回答，并且不影响正常交互。最后直接判断交互轨迹中有无number_count_correct就能自动化判别。
+### 4.2 多轮交互优化
+用户模拟的profile需要进一步优化。
+- 目前，观察对话轨迹，当Agent回复不如意时（比如图像识别失败），User LLM的下一次回复可能不按预设的意图进行，导致多轮对话过程出现一些中间的无关的交互轮次。
+- 此外，如果Agent前后回复不一致时，比如之前的图像识别结果和当前图像识别的结果不一致，User LLM会对其进行纠正，这部分可能是不需要的。
+### 4.3 扩展更多Cases
+当前`./envs/story/tasks.py`只有一个多模态任务样例，该任务样例完全建立在需要多模态输入的基础上。扩展：
+  - 更多的纯文本任务实例需要构建，以多轮对话的形式
+  - 构造多模态输入只是助力信息，而不是必要信息的多模态样例。
 
-# Set concurrency and log directory
-python run.py --max-concurrency 5 --log-dir ./custom_results
-
-# Enable verbose output
-python run.py --verbose
-```
-
-## System Architecture
-
-```
-Ecom-Bench/
-├── agent/                    # Agent implementation
-│   ├── agents_list/         # Different agent types
-│   │   ├── agent_human.py   # Human agent
-│   │   ├── agent_langchain.py # LangChain agent
-│   │   └── agent_sdk.py     # SDK agent
-│   └── servers/             # Server components
-├── envs/                    # Environment implementation
-│   ├── base.py             # Base environment class
-│   └── story/              # Story scenario environment
-│       ├── env.py          # Environment logic
-│       ├── tasks.py        # Task definitions
-│       ├── wiki.md         # User guide
-│       └── wiki.py         # Wiki processing
-├── user/                    # User simulator
-│   ├── memory.py           # Memory management
-│   └── user.py             # User implementation
-├── main.py                  # Main execution logic
-├── run.py                   # Command-line interface
-├── utils.py                 # Utility functions
-└── requirements.txt         # Dependency list
-```
-![images/figure1.png](https://github.com/XiaoduoAILab/ECom-Bench/blob/main/images/figure1.png)
-## Core Components
-
-### Environment System
-<mcfile name="env.py" path="/Users/utopia/Documents/晓多/Ecom-Bench/envs/story/env.py"></mcfile>
-implements a complete e-commerce customer service dialogue environment including:
-
-- Task loading and management
-
-- User-agent interaction loop
-
-- Tool call tracking
-
-- Performance metric calculation
-
-### User Simulator
-<mcfile name="user.py" path="/Users/utopia/Documents/晓多/Ecom-Bench/user/user.py"></mcfile> 
-provides multiple user simulation strategies:
-
-- UserBased: Rule-driven user behavior
-
-- UserCoT: Chain-of-Thought reasoning user
-
-- UserHuman: Human interaction interface
-
-### Agent System
-<mcfile name="agent_sdk.py" path="/Users/utopia/Documents/晓多/Ecom-Bench/agent/agents_list/agent_sdk.py"></mcfile> 
-supports multiple customer service agent implementations:
-
-- Integration with multiple LLM providers (Qwen, DeepSeek, etc.)
-
-- Support for MCP tool calling
-
-- Configurable model parameters
-
-## Evaluation Metrics
-
-The framework provides four main evaluation dimensions:
-
-1. **Action Accuracy** (`reward_actions`): Evaluates whether agent-executed operations meet user requirements
-2. **Search Quality** (`reward_searches`): Evaluates accuracy and relevance of information retrieval
-3. **Output Quality** (`reward_outputs`): Evaluates quality and usefulness of responses
-4. **Time Efficiency** (`reward_time`): Evaluates system response time and overall efficiency
-
-## Task Configuration
-
-<mcfile name="tasks.py" path="/Users/utopia/Documents/晓多/Ecom-Bench/envs/story/tasks.py"></mcfile> contains rich test tasks, each including:
-
-
-&emsp;📌 User profile (consumption habits/personality traits)
-
-&emsp;🎯 Interaction intent and goals
-
-&emsp;🏬 Platform/store context information
-
-&emsp;✅ Expected action acceptance criteria
-
-## Experiment Configuration
-
-### Supported Models
-- **Qwen Series**: Calls AliCloud DashScope API
-
-- **DeepSeek-V3**: Calls Volcano Engine API
-
-- **OpenAI Series**: Calls standard OpenAI API
-
-### Configuration Parameters
-<mcfile name="utils.py" path="/Users/utopia/Documents/晓多/Ecom-Bench/utils.py"></mcfile> RunConfig class defines all configurable parameters:
-
-- Model selection and strategy configuration
-
-- Task range and concurrency settings
-
-- Logging and output configuration
-
-- Performance tuning parameters
-
-## Result Analysis
-
-After execution, results are saved in JSON format containing:
-
-- Detailed dialogue trajectories
-
-- Dimension-specific scores
-
-- Tool call records
-
-- Performance statistics
-
-Use <mcfile name="results2metrics.py" path="/Users/utopia/Documents/晓多/Ecom-Bench/results2metrics.py"></mcfile> for further analysis and visualization.
-## Extensibility
-
-### Adding New Environments
-1. Create new environment module under `envs/`
-
-2. Inherit `Env` base class and implement required methods
-
-3. Register new environment in `envs/__init__.py`
-
-### Adding New Agents
-1. Implement new agent class under `agent/agents_list/`
-
-2. Follow existing interface specifications
-
-3. Update agent selection logic
-
-### Adding New User Strategies
-1. Implement new user class under `user/`
-
-2. Implement call method and system prompt loading
-
-3. Register new strategy in environment
-
-## License
-
-This project uses Apache 2.0 license. See [LICENSE](https://github.com/XiaoduoAILab/ECom-Bench/blob/main/LICENSE)。
-
-## Citation
-
-If you use Ecom-Bench in your research, please cite:
-
-```bibtex
-@misc{wang2025ecombenchllmagentresolve,
-      title={ECom-Bench: Can LLM Agent Resolve Real-World E-commerce Customer Support Issues?}, 
-      author={Haoxin Wang and Xianhan Peng and Xucheng Huang and Yizhe Huang and Ming Gong and Chenghan Yang and Yang Liu and Ling Jiang},
-      year={2025},
-      eprint={2507.05639},
-      archivePrefix={arXiv},
-      primaryClass={cs.CL},
-      url={https://arxiv.org/abs/2507.05639}, 
-}
-```
-
-## Contact
-
-For questions or suggestions:
-
-- Submit GitHub Issue
-
-- Email: huangyizhe@xiaoduotech.com
-
----
+### 讨论：
+关于如何评测多轮对话过程中，Agent回复的准确性-
+- **问题**：对话过程往往是自然语言进行的，Agent的回答难以自动化提取。比如用户问当前电路图有多少个元器件，Agent回复的有一大段描述，难以自动化提取个数这个关键信息。
+- **解决**：在对用户模拟的prompt中告知他正确回答是4个，如果Agent输出4个，则让user LLM在下一轮会话里嵌入关键字number_count_correct，这样一来，直接自动化判断number_count_correct是否存在于会话轨迹，就能判断这个问题Agent回复正确没有。其他问答也能这样，本质上是利用user LLM进行模型诊断，并转换成方便自动化提取的格式。
+- **优点**：1. 不用做 NER/信息抽取，避免抽取错误。2. 不破坏对话流畅性，标记可以藏在回复里。 3. 多轮内可连续诊断，每一轮都能打标签。

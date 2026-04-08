@@ -13,10 +13,10 @@ import os
 os.environ["AZURE_OPENAI_API_KEY"] = ' '
 os.environ["ZHIPUAI_API_KEY"] =  ' '
 
-
 class ProductInfo(BaseModel):
     product_id:str
     quantity: int
+    
 class Task(BaseModel):
     annotator:str
     user_id: str
@@ -36,12 +36,13 @@ class Action(BaseModel):
 class Validation(BaseModel):
     outputs: List[str] = []
     actions: List[Action] = []
-    searches: List[Search] = [] 
+    searches: List[Search] = []
+    keywords: List[str] = []
 
 class DetailReward(BaseModel):
-    action:int
-    search:int
-    output:int
+    keywords: int
+    schmatic: int
+    check: int
     time:float
     
 class EnvRunResult(BaseModel):
@@ -55,6 +56,7 @@ class Episode(BaseModel):
     time: datetime  # Episode(time="2025-01-03T15:33", instruction="Instruction text")
     instruction: str
     metadata: Optional[Any] = None
+
 class RunConfig(BaseModel):
     agent_model: str
     user_model: str
@@ -71,9 +73,6 @@ class RunConfig(BaseModel):
     shuffle: int = 0
     verbose: bool = False
     max_time: int = 300
-
-
-
 
 class RunLogger:
     def __init__(self, verbose=False):

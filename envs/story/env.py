@@ -1,5 +1,6 @@
 from .tasks import ALL_TASKS as tasks
 from .wiki import WIKI
+from .extract_scripts import extract_code_from_json
 from envs.base import Env
 import shutil
 from langchain_core.messages import AIMessage
@@ -8,10 +9,12 @@ from typing import Dict, List, Optional, Dict, Tuple
 from langchain_mcp_adapters.client import MultiServerMCPClient
 import time
 import os
+from datetime import datetime
 import traceback
 import json
 import asyncio
 import hashlib
+
 class MockStoryEnv(Env):
     def __init__(
         self,
@@ -32,7 +35,6 @@ class MockStoryEnv(Env):
         self.data_dir = os.path.join(os.path.dirname(__file__), "data")
         os.makedirs(self.data_dir, mode=0o777,exist_ok=True)
 
-        
     async def a_run(self, user_strategy, agent_strategy) -> Tuple[float, List[Dict], Dict]:
         self._create_isolated_data()
         try:
@@ -65,10 +67,10 @@ class MockStoryEnv(Env):
                 self.customer = User(self.user_model)
                 self.service = Agent(agent_model=self.agent_model, mcp_tools=client_service.get_tools())
                 self.customer.load_system_prompt(self.user_wiki.format(instruction=self.task.instruction))
-                self.service.load_system_prompt(self.agent_wiki.format(platform=self.task.platform, shop_id=self.task.shop_id, user_id = self.task.user_id))
+                self.service.load_system_prompt(self.agent_wiki)
                 self.console_verbose.log(f"\n[bold blue]=== 开始执行任务 ===[/bold blue]")  # Task execution start
                 self.console_verbose.log(f"\n[bold green]任务ID: {self.task_index}[/bold green]")  # Task ID
-                service_response = "亲，需要什么帮助吗？"
+                service_response = "工程师您好，需要什么帮助吗？"
                 customer_response = ""
                 self.session.append({"role": "assistant", "content": service_response})
                 for loop in range(self.max_turn):
@@ -91,14 +93,56 @@ class MockStoryEnv(Env):
                 self.console_verbose.log(f"\n[bold blue]=== 任务执行完成 ===[/bold blue]")  # Task execution complete
             if loop == self.max_turn :
                 print(f"warning!!! 任务执行时间超过 {self.max_turn} 轮")
-            reward, reward_actions, reward_searches, reward_outputs, reward_time = self.calculate_reward(self.session, self.elapsed_time, 1)
+            
+            ################ 
+            # 将交互轨迹保存起来
+            ################
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            with open(f"./envs/story/session/{self.task_index}_session_{timestamp}.json", "w", encoding="utf-8") as f:
+                json.dump(self.session, f, indent=4, ensure_ascii=False, sort_keys=False)
+            from langchain_core.messages import BaseMessage
+            def serialize_messages(messages):
+                result = []
+                for msg in messages:
+                    if isinstance(msg, BaseMessage):
+                        result.append(msg.model_dump())
+                    elif isinstance(msg, list):
+                        # 递归处理嵌套列表
+                        result.extend(serialize_messages(msg))
+                    else:
+                        # 保持其他类型不变
+                        result.append(msg)
+                return result
+            serializable_messages = serialize_messages(self.service.detail_messages[-1])
+            with open(f"./envs/story/session/{self.task_index}_detailed_session_{timestamp}.json", "w", encoding="utf-8") as f:
+                json.dump(serializable_messages, f, indent=4, ensure_ascii=False, sort_keys=False)
+            
+            # TODO 计算分数需要重写
+            # reward, reward_actions, reward_searches, reward_outputs, reward_time = self.calculate_reward(self.session, self.elapsed_time, 1)
+            # 1. 从交互轨迹中提取代码脚本，与check（如有）合成执行脚本，执行
+
+            # 2. 从交互轨迹提取代码脚本，执行，导出png，使用视觉大模型评测
+            try:
+                extract_code_from_json(f"./envs/story/session/{self.task_index}_session_{timestamp}.json", "./envs/story/scripts_for_execution")
+                schmatic=1
+            except:
+                schmatic=0
+
+            # 3. 其他针对中间交互轮次的评测计算
+            #    a. OCR识别结果判断，如M0, M1, M2, M3是否存在与对话中
+            #    b. 沙盒工具是否在工具调用记录里
+            #    c. 对话中的关键标记诊断
+            keyword_test=self.calculate_keyword_reward()
+
+            reward_time = self.calculate_time_reward(self.elapsed_time, self.max_time_limit)
+
             detail_reward = {
-                'action': reward_actions,
-                'search': reward_searches,
-                'output': reward_outputs,
+                'check': 0,                     # 代码的check测试是否通过
+                'schmatic': schmatic,           # 导出电路png图像验证是否通过
+                'keywords': keyword_test,       # 关键标记诊断是否通过
                 'time': reward_time,
             }
-            return reward, self.session, detail_reward
+            return 1, self.session, detail_reward
         except Exception as e:
             self.console_verbose.log(f"[red]任务：{self.task_index} 异步资源管理错误: {str(e)}[/red]")
             print(traceback.format_exc())
@@ -113,6 +157,22 @@ class MockStoryEnv(Env):
             # 确保资源清理
             await asyncio.sleep(0.1)  # 给异步资源一些时间清理
     
+    def calculate_keyword_reward(self):
+        
+        def check_keyword_in_list(data_list: list, wordstring: str) -> bool:
+            """
+            判断关键词是否存在于列表中任意字典的任意 value 里
+            """
+            for item in data_list:
+                for value in item.values():
+                    if wordstring in str(value):
+                        return True
+            return False
+        for wordstring in self.task.metadata.keywords:
+            if not check_keyword_in_list(self.session, wordstring):
+                return 0
+        return 1
+
     def _is_done(self, message: str) -> bool:
         if ("###STOP###" in message and abs(len(message.strip()) - len("###STOP###")) <= 3) or \
             ("###STOP###" in message and ('祝' in message or '再见' in message or '谢' in message)) or \
@@ -150,71 +210,6 @@ class MockStoryEnv(Env):
                     data[file_name] = json.load(f)
         return data
     
-    def calculate_reward(self, session: list[Dict], elapsed_time: List[float], reward: int = 1):
-        """
-        计算奖励
-        :param history: 历史记录
-        :param elapsed_time: 消耗的时间
-        :return: 奖励结果
-        """
-        self.console_verbose.log("\n[bold blue]=== 开始计算奖励 ===[/bold blue]")  # Reward calculation start
-        reward_time = self.calculate_time_reward(elapsed_time, self.max_time_limit)
-        reward_actions = 1 if self.calculate_actions_reward() else 0
-        reward_searches = 1 if self.calculate_searches_reward() else 0
-        reward_outputs = 1 if self.calculate_outputs_reward() else 0
-        self.console_verbose.log(f"\n[bold green]动作奖励[0分 - 1分]: {reward_actions}[/bold green]")
-        self.console_verbose.log(f"\n[bold green]搜索奖励[0分 - 1分]: {reward_searches}[/bold green]")
-        self.console_verbose.log(f"\n[bold green]输出奖励[0分 - 1分]: {reward_outputs}[/bold green]")
-        self.console_verbose.log(f"\n[bold green]时间奖励[0分 - 1分]: {reward_time}[/bold green]")
-        reward = 1 * reward_actions * reward_searches * reward_outputs
-        self.console_verbose.log(f"\n[bold green]最终计算奖励: {reward}[/bold green]")  # Reward
-        return reward, reward_actions, reward_searches, reward_outputs, reward_time
-    
-    def calculate_actions_reward(self):
-        self.original_data = self._load_data(base_dir=self.data_dir)
-        self.modified_data = self._load_data(base_dir=self.cache_dir)
-        self._remove_isolated_data()
-        if len(self.task.metadata.actions) > 0:
-            self._actions_to_tools()
-        
-        # 标准化数据以确保一致的hash计算
-        def normalize_data(data):
-            """递归标准化数据结构，确保相同内容产生相同hash"""
-            if isinstance(data, dict):
-                # 对字典按键排序，并递归标准化值
-                return {k: normalize_data(v) for k, v in sorted(data.items())}
-            elif isinstance(data, list):
-                # 对列表元素进行标准化并排序（如果元素可比较）
-                normalized_list = [normalize_data(item) for item in data]
-                try:
-                    # 尝试对列表排序以确保一致性
-                    if all(isinstance(item, (str, int, float)) for item in normalized_list):
-                        return sorted(normalized_list)
-                    elif all(isinstance(item, dict) for item in normalized_list):
-                        # 对字典列表按字典的字符串表示排序
-                        return sorted(normalized_list, key=lambda x: json.dumps(x, sort_keys=True))
-                    else:
-                        return normalized_list
-                except (TypeError, ValueError):
-                    # 如果无法排序，保持原顺序
-                    return normalized_list
-            else:
-                return data
-            
-        # 标准化数据
-        normalized_original = normalize_data(self.original_data)
-        normalized_modified = normalize_data(self.modified_data)
-        
-        # 计算标准化后的hash
-        original_data_hash = hashlib.sha256(
-            json.dumps(normalized_original, sort_keys=True, ensure_ascii=False).encode('utf-8')
-        ).hexdigest()
-        modified_data_hash = hashlib.sha256(
-            json.dumps(normalized_modified, sort_keys=True, ensure_ascii=False).encode('utf-8')
-        ).hexdigest()
-        
-        return original_data_hash == modified_data_hash
-
     def _actions_to_tools(self):
         action_tools = ActionTools()
         actions = self.task.metadata.actions
@@ -232,49 +227,6 @@ class MockStoryEnv(Env):
                     for tool_call in msg.additional_kwargs["tool_calls"]:
                         self.tool_calls.append(tool_call)
     
-    def calculate_searches_reward(self):
-        service_data_hash = set()
-        for tool_call in self.tool_calls:
-            try:
-                tool_call['function']['arguments'] = json.loads(tool_call['function']['arguments'])
-                service_data_hash.add(self._function_to_hash(tool_call['function']))
-            except:
-                traceback.print_exc()
-                # self.console_verbose.log(f"\n[bold red]wrong format tool_call:\n{json.dumps(tool_call, ensure_ascii=False, indent=2)}[/bold red]")
-                continue
-        search_data_hash = set()
-        for search in self.task.metadata.searches:
-            search_data_hash.add(self._function_to_hash(search.model_dump()))
-        try:
-            tool_functions = [tool_call['function'] for tool_call in self.tool_calls]
-            self.console_verbose.log_table(
-                tool_functions, 
-                title="The Tools Invoked by Agent", 
-                name_column="Name", 
-                args_column="Arguments"
-            )
-        except:
-            self.console_verbose.log(f"\n[bold red]The Tools Invoked by Agent:\n\n{json.dumps([tool_call['function'] for tool_call in self.tool_calls], ensure_ascii=False, indent=2)}[/bold red]")
-            
-        return search_data_hash.issubset(service_data_hash)
-    
-    def _function_to_hash(self, function):
-        """
-        function = {
-            "name": "get_product_info",
-            "arguments": {
-                "product_id": "123456"
-            }
-        }
-        """
-        function = json.dumps(function, sort_keys=True, ensure_ascii=False)
-        data_hash = hashlib.sha256(function.encode('utf-8')).hexdigest()
-        return data_hash
-        
-    def calculate_outputs_reward(self):
-        long_string = "".join([msg['content'] for msg in self.session if msg['role'] == 'assistant'])
-        return all([output in long_string for output in self.task.metadata.outputs])
-    
     def calculate_time_reward(self, elapsed_time: List[float], max_limit:int):
         """
         计算时间奖励
@@ -291,5 +243,3 @@ class MockStoryEnv(Env):
         else:
             # 使用反比例函数生成平滑曲线，确保在0到0.5之间
             return round((max_limit - avg_time) / (max_limit + avg_time), 3)
-            
-    
